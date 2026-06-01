@@ -699,7 +699,7 @@ export function SettingsModal({ state, onChange, onClose }: SettingsModalProps) 
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
               <p className="font-bold text-slate-950">현재 순번 규칙</p>
-              <p>근무일은 전반/후반을 배정하지만 다음 근무일 시작점은 1칸만 이동합니다.</p>
+              <p>근무일은 주설비 → 컨베어 → 로보트 팀 순서로 이동하며, 다음 근무일 전반은 직전 후반자를 이어받습니다.</p>
               <p>일요일, 기본 토요일, 휴무일은 OFF이며 순번 카운트를 증가시키지 않습니다.</p>
               <p>수동 전반/후반 변경일은 근무일로 보며 순번 카운트를 증가시킵니다.</p>
               <p>야간 주차는 표시되는 C조 3명을 전반/후반 후보에서 제외하고 다음 순번자를 배정합니다.</p>

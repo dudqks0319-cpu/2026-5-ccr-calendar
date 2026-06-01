@@ -7,6 +7,7 @@ import type {
   MonthStartAnchor,
   MonthSchedule,
   ShiftStartType,
+  TeamKey,
 } from '../types/ccr.js';
 import { getDaysInMonth, toDateKey, toMonthKey } from '../utils/date.js';
 import { buildBaseRotation } from './buildBaseRotation.js';
@@ -24,10 +25,19 @@ type PickContext = {
 
 type GeneratedMonth = MonthSchedule & {
   finalPointers: Record<ShiftStartType, number>;
+  finalTeamStates: Record<ShiftStartType, TeamRotationState>;
 };
 
 const HOLIDAY_LABELS = ['노동절', '어린이날', '석가탄신일', '지방선거', '현충일'];
 const MONTH_CARRY_LOOKBACK_LIMIT = 36;
+const TEAM_ROTATION_ORDER: TeamKey[] = ['main', 'conveyor', 'robot'];
+
+type TeamRotationState = {
+  startTeamIndex: number;
+  memberPointers: Record<TeamKey, number>;
+  pendingWorkerName?: string;
+  pendingTeamKey?: TeamKey;
+};
 
 function normalizeDate(dateKey: string) {
   const date = new Date(dateKey);
@@ -101,9 +111,184 @@ function getWorkerPointer(rotation: string[], workerName: string) {
   return index >= 0 ? index : null;
 }
 
-function getPointerAfterWorker(rotation: string[], workerName: string, fallbackPointer: number) {
-  const index = getWorkerPointer(rotation, workerName);
-  return index === null ? fallbackPointer : index + 1;
+function normalizeModulo(value: number, length: number) {
+  if (length <= 0) return 0;
+  return ((value % length) + length) % length;
+}
+
+function createEmptyTeamPointers(): Record<TeamKey, number> {
+  return {
+    conveyor: 0,
+    robot: 0,
+    main: 0,
+  };
+}
+
+function getTeamMembers(dayTeams: CCRCalendarState['dayTeams'], teamKey: TeamKey) {
+  return dayTeams[teamKey]?.members.filter(Boolean) || [];
+}
+
+function getWorkerTeamInfo(dayTeams: CCRCalendarState['dayTeams'], workerName: string) {
+  for (const teamKey of TEAM_ROTATION_ORDER) {
+    const members = getTeamMembers(dayTeams, teamKey);
+    const memberIndex = members.indexOf(workerName);
+    if (memberIndex >= 0) {
+      return {
+        teamKey,
+        memberIndex,
+      };
+    }
+  }
+
+  return null;
+}
+
+function getTeamKeyAt(index: number) {
+  return TEAM_ROTATION_ORDER[normalizeModulo(index, TEAM_ROTATION_ORDER.length)];
+}
+
+function getTeamOrderIndex(teamKey: TeamKey) {
+  const index = TEAM_ROTATION_ORDER.indexOf(teamKey);
+  return index >= 0 ? index : 0;
+}
+
+function cloneTeamRotationState(state: TeamRotationState): TeamRotationState {
+  return {
+    startTeamIndex: state.startTeamIndex,
+    memberPointers: {
+      ...state.memberPointers,
+    },
+    pendingWorkerName: state.pendingWorkerName,
+    pendingTeamKey: state.pendingTeamKey,
+  };
+}
+
+function buildTeamRotationStateFromLegacyPointer(
+  dayTeams: CCRCalendarState['dayTeams'],
+  pointer: number,
+): TeamRotationState {
+  const baseRotation = buildBaseRotation(dayTeams);
+  const memberPointers = createEmptyTeamPointers();
+  if (baseRotation.length === 0) {
+    return {
+      startTeamIndex: getTeamOrderIndex('main'),
+      memberPointers,
+    };
+  }
+
+  for (let index = 0; index < pointer; index += 1) {
+    const workerName = baseRotation[normalizeModulo(index, baseRotation.length)];
+    const teamInfo = getWorkerTeamInfo(dayTeams, workerName);
+    if (!teamInfo) continue;
+    memberPointers[teamInfo.teamKey] += 1;
+  }
+
+  const pointerWorker = baseRotation.length > 0
+    ? baseRotation[normalizeModulo(pointer, baseRotation.length)]
+    : '';
+  const pointerTeam = pointerWorker ? getWorkerTeamInfo(dayTeams, pointerWorker)?.teamKey : undefined;
+
+  return {
+    startTeamIndex: getTeamOrderIndex(pointerTeam || 'main'),
+    memberPointers,
+  };
+}
+
+function encodeLegacyPointerFromTeamState(
+  dayTeams: CCRCalendarState['dayTeams'],
+  state: TeamRotationState,
+) {
+  const baseRotation = buildBaseRotation(dayTeams);
+  if (state.pendingWorkerName) {
+    return getWorkerPointer(baseRotation, state.pendingWorkerName) ?? 0;
+  }
+  const startTeam = getTeamKeyAt(state.startTeamIndex);
+  const members = getTeamMembers(dayTeams, startTeam);
+  const workerName = members[normalizeModulo(state.memberPointers[startTeam], members.length)];
+  return workerName ? getWorkerPointer(baseRotation, workerName) ?? 0 : 0;
+}
+
+function pickNextTeamWorker(
+  dayTeams: CCRCalendarState['dayTeams'],
+  teamKey: TeamKey,
+  pointer: number,
+  context: PickContext,
+) {
+  const members = getTeamMembers(dayTeams, teamKey);
+  if (members.length === 0) {
+    return {
+      workerName: '',
+      nextMemberPointer: pointer,
+    };
+  }
+
+  let attempts = 0;
+  let currentPointer = pointer;
+
+  while (attempts < members.length) {
+    const workerName = members[normalizeModulo(currentPointer, members.length)];
+    currentPointer += 1;
+
+    if (!shouldExcludeWorker(workerName, context)) {
+      return {
+        workerName,
+        nextMemberPointer: currentPointer,
+      };
+    }
+
+    attempts += 1;
+  }
+
+  return {
+    workerName: '',
+    nextMemberPointer: currentPointer,
+  };
+}
+
+function pickNextAssignableTeamWorker(
+  dayTeams: CCRCalendarState['dayTeams'],
+  preferredTeamIndex: number,
+  rotationState: TeamRotationState,
+  context: PickContext,
+) {
+  for (let teamOffset = 0; teamOffset < TEAM_ROTATION_ORDER.length; teamOffset += 1) {
+    const teamKey = getTeamKeyAt(preferredTeamIndex + teamOffset);
+    const result = pickNextTeamWorker(
+      dayTeams,
+      teamKey,
+      rotationState.memberPointers[teamKey],
+      context,
+    );
+
+    if (result.workerName) {
+      return {
+        ...result,
+        teamKey,
+      };
+    }
+
+    rotationState.memberPointers[teamKey] = result.nextMemberPointer;
+  }
+
+  return {
+    workerName: '',
+    nextMemberPointer: rotationState.memberPointers[getTeamKeyAt(preferredTeamIndex)],
+    teamKey: getTeamKeyAt(preferredTeamIndex),
+  };
+}
+
+function applyAssignedWorkerToTeamState(
+  state: TeamRotationState,
+  dayTeams: CCRCalendarState['dayTeams'],
+  workerName: string,
+  fallbackTeamKey: TeamKey,
+) {
+  const teamInfo = getWorkerTeamInfo(dayTeams, workerName);
+  const teamKey = teamInfo?.teamKey || fallbackTeamKey;
+  state.memberPointers[teamKey] = teamInfo
+    ? teamInfo.memberIndex + 1
+    : state.memberPointers[teamKey];
+  return teamKey;
 }
 
 function getMonthIndexNumber(year: number, monthIndex: number) {
@@ -310,7 +495,7 @@ export function generateMonthSchedule(
   return schedule;
 }
 
-function getInitialShiftPointers(
+function getInitialShiftStates(
   state: CCRCalendarState,
   year: number,
   monthIndex: number,
@@ -324,8 +509,14 @@ function getInitialShiftPointers(
 
   if ((hasDayPointer && hasNightPointer) || depth >= MONTH_CARRY_LOOKBACK_LIMIT) {
     return {
-      day: explicitShiftPointer?.day ?? legacyPointer ?? 0,
-      night: explicitShiftPointer?.night ?? legacyPointer ?? 0,
+      day: buildTeamRotationStateFromLegacyPointer(
+        state.dayTeams,
+        explicitShiftPointer?.day ?? legacyPointer ?? 0,
+      ),
+      night: buildTeamRotationStateFromLegacyPointer(
+        state.dayTeams,
+        explicitShiftPointer?.night ?? legacyPointer ?? 0,
+      ),
     };
   }
 
@@ -338,8 +529,20 @@ function getInitialShiftPointers(
   );
 
   return {
-    day: explicitShiftPointer?.day ?? legacyPointer ?? previousSchedule.finalPointers.day,
-    night: explicitShiftPointer?.night ?? legacyPointer ?? previousSchedule.finalPointers.night,
+    day:
+      typeof explicitShiftPointer?.day === 'number' || typeof legacyPointer === 'number'
+        ? buildTeamRotationStateFromLegacyPointer(
+            state.dayTeams,
+            explicitShiftPointer?.day ?? legacyPointer ?? 0,
+          )
+        : cloneTeamRotationState(previousSchedule.finalTeamStates.day),
+    night:
+      typeof explicitShiftPointer?.night === 'number' || typeof legacyPointer === 'number'
+        ? buildTeamRotationStateFromLegacyPointer(
+            state.dayTeams,
+            explicitShiftPointer?.night ?? legacyPointer ?? 0,
+          )
+        : cloneTeamRotationState(previousSchedule.finalTeamStates.night),
   };
 }
 
@@ -351,18 +554,16 @@ function generateMonthScheduleWithPointers(
 ): GeneratedMonth {
   const daysInMonth = getDaysInMonth(year, monthIndex);
   const firstDayOfMonthWeekday = new Date(year, monthIndex, 1).getDay();
-  const baseRotation = buildBaseRotation(state.dayTeams);
   const monthKey = toMonthKey(year, monthIndex);
   const startWithNight = getMonthStartWithNight(state, year, monthIndex);
   const days: CalendarDay[] = [];
-  const initialPointers = getInitialShiftPointers(state, year, monthIndex, depth);
-  let dayPointer = initialPointers.day;
-  let nightPointer = initialPointers.night;
+  const initialShiftStates = getInitialShiftStates(state, year, monthIndex, depth);
+  let dayRotationState = cloneTeamRotationState(initialShiftStates.day);
+  let nightRotationState = cloneTeamRotationState(initialShiftStates.night);
   const shiftBlockCounts: Record<ShiftStartType, number> = {
     day: 0,
     night: 0,
   };
-  const lastPmByShift: Partial<Record<ShiftStartType, string>> = {};
   const monthStartAnchors = state.monthStartAnchors[monthKey] || {};
   let lastWorkShift: ShiftStartType | null = null;
 
@@ -411,20 +612,11 @@ function generateMonthScheduleWithPointers(
     const isNewShiftBlock = lastWorkShift !== shiftType;
     if (isNewShiftBlock) {
       shiftBlockCounts[shiftType] += 1;
-      const lastPmPointer = lastPmByShift[shiftType]
-        ? getWorkerPointer(baseRotation, lastPmByShift[shiftType] || '')
-        : null;
-      if (shiftBlockCounts[shiftType] > 1 && lastPmPointer !== null) {
-        if (shiftType === 'night') {
-          nightPointer = lastPmPointer;
-        } else {
-          dayPointer = lastPmPointer;
-        }
-      }
       lastWorkShift = shiftType;
     }
 
-    const pointer = isNight ? nightPointer : dayPointer;
+    const currentShiftState = isNight ? nightRotationState : dayRotationState;
+    const nextShiftState = cloneTeamRotationState(currentShiftState);
     const pickContext: PickContext = {
       isNight,
       selectedCTeamMembers,
@@ -441,32 +633,90 @@ function generateMonthScheduleWithPointers(
     if (isStartAnchorDate) {
       am = startAnchor?.am || '';
       pm = startAnchor?.pm || '';
+      const amTeamKey = applyAssignedWorkerToTeamState(
+        nextShiftState,
+        state.dayTeams,
+        am,
+        getTeamKeyAt(nextShiftState.startTeamIndex),
+      );
+      const pmTeamKey = applyAssignedWorkerToTeamState(
+        nextShiftState,
+        state.dayTeams,
+        pm,
+        getTeamKeyAt(getTeamOrderIndex(amTeamKey) + 1),
+      );
+      nextShiftState.pendingWorkerName = pm || undefined;
+      nextShiftState.pendingTeamKey = pm ? pmTeamKey : undefined;
+      nextShiftState.startTeamIndex = getTeamOrderIndex(pmTeamKey);
     } else {
       const shouldUsePresetAssignment =
         shiftBlockCounts[shiftType] === 1 &&
         !(startAnchor?.dateKey && dateKey >= startAnchor.dateKey);
-      const autoAm = pickNextWorker(baseRotation, pointer, pickContext);
-      const candidateAm = override?.am || (shouldUsePresetAssignment ? override?.presetAm : '');
-      const canUseCandidateAm =
-        Boolean(candidateAm) && !shouldExcludeWorker(candidateAm || '', pickContext);
-      am = canUseCandidateAm ? candidateAm || '' : autoAm.workerName;
+      const amTeamKey = getTeamKeyAt(nextShiftState.startTeamIndex);
+      const manualAm = override?.am || '';
+      const presetAm = shouldUsePresetAssignment ? override?.presetAm || '' : '';
+      const canUsePresetAm = Boolean(presetAm) && !shouldExcludeWorker(presetAm, pickContext);
+      const pendingAm = nextShiftState.pendingWorkerName || '';
+      const pendingAmTeamKey =
+        nextShiftState.pendingTeamKey || getWorkerTeamInfo(state.dayTeams, pendingAm)?.teamKey || amTeamKey;
+      const canUsePendingAm = Boolean(pendingAm) && !shouldExcludeWorker(pendingAm, pickContext);
+      let usedAmTeamKey: TeamKey;
 
-      const usedManualAm = Boolean(override?.am) && canUseCandidateAm;
-      const pmStartPointer = usedManualAm
-        ? getPointerAfterWorker(baseRotation, am, autoAm.nextPointer)
-        : autoAm.nextPointer;
-      const autoPm = pickNextWorker(baseRotation, pmStartPointer, {
-        ...pickContext,
-        additionalExcludedNames: am ? [am] : [],
-      });
+      if (manualAm) {
+        am = manualAm;
+        usedAmTeamKey = applyAssignedWorkerToTeamState(nextShiftState, state.dayTeams, am, amTeamKey);
+      } else if (canUsePresetAm) {
+        am = presetAm;
+        usedAmTeamKey = applyAssignedWorkerToTeamState(nextShiftState, state.dayTeams, am, amTeamKey);
+      } else if (canUsePendingAm) {
+        am = pendingAm;
+        usedAmTeamKey = pendingAmTeamKey;
+      } else {
+        const autoAm = pickNextAssignableTeamWorker(
+          state.dayTeams,
+          nextShiftState.startTeamIndex,
+          nextShiftState,
+          pickContext,
+        );
+        am = autoAm.workerName;
+        usedAmTeamKey = autoAm.teamKey;
+        nextShiftState.memberPointers[autoAm.teamKey] = autoAm.nextMemberPointer;
+      }
+
+      delete nextShiftState.pendingWorkerName;
+      delete nextShiftState.pendingTeamKey;
+
+      const pmTeamKey = getTeamKeyAt(getTeamOrderIndex(usedAmTeamKey) + 1);
       const overridePmContext = {
         ...pickContext,
         additionalExcludedNames: am ? [am] : [],
       };
-      const candidatePm = override?.pm || (shouldUsePresetAssignment ? override?.presetPm : '');
-      const canUseCandidatePm =
-        Boolean(candidatePm) && !shouldExcludeWorker(candidatePm || '', overridePmContext);
-      pm = canUseCandidatePm ? candidatePm || '' : autoPm.workerName;
+      const manualPm = override?.pm || '';
+      const presetPm = shouldUsePresetAssignment ? override?.presetPm || '' : '';
+      const canUsePresetPm = Boolean(presetPm) && !shouldExcludeWorker(presetPm, overridePmContext);
+      let usedPmTeamKey: TeamKey;
+
+      if (manualPm) {
+        pm = manualPm;
+        usedPmTeamKey = applyAssignedWorkerToTeamState(nextShiftState, state.dayTeams, pm, pmTeamKey);
+      } else if (canUsePresetPm) {
+        pm = presetPm;
+        usedPmTeamKey = applyAssignedWorkerToTeamState(nextShiftState, state.dayTeams, pm, pmTeamKey);
+      } else {
+        const autoPm = pickNextAssignableTeamWorker(
+          state.dayTeams,
+          getTeamOrderIndex(pmTeamKey),
+          nextShiftState,
+          overridePmContext,
+        );
+        pm = autoPm.workerName;
+        usedPmTeamKey = autoPm.teamKey;
+        nextShiftState.memberPointers[autoPm.teamKey] = autoPm.nextMemberPointer;
+      }
+
+      nextShiftState.pendingWorkerName = pm || undefined;
+      nextShiftState.pendingTeamKey = pm ? usedPmTeamKey : undefined;
+      nextShiftState.startTeamIndex = getTeamOrderIndex(usedPmTeamKey);
     }
 
     days.push({
@@ -489,23 +739,10 @@ function generateMonthScheduleWithPointers(
       userComment: labels.userComment,
     });
 
-    lastPmByShift[shiftType] = pm;
-
-    const usedManualAssignment = Boolean(override?.am || override?.pm);
-    const usedStartAnchorAssignment = isStartAnchorDate;
-    const usedPresetAssignment =
-      !usedStartAnchorAssignment &&
-      !usedManualAssignment &&
-      shiftBlockCounts[shiftType] === 1 &&
-      Boolean(override?.presetAm || override?.presetPm);
-    const nextPointer = usedPresetAssignment
-      ? pointer + 1
-      : getWorkerPointer(baseRotation, pm) ?? pointer + 1;
-
     if (isNight) {
-      nightPointer = nextPointer;
+      nightRotationState = nextShiftState;
     } else {
-      dayPointer = nextPointer;
+      dayRotationState = nextShiftState;
     }
   }
 
@@ -515,8 +752,12 @@ function generateMonthScheduleWithPointers(
     firstDayOfMonthWeekday,
     days,
     finalPointers: {
-      day: dayPointer,
-      night: nightPointer,
+      day: encodeLegacyPointerFromTeamState(state.dayTeams, dayRotationState),
+      night: encodeLegacyPointerFromTeamState(state.dayTeams, nightRotationState),
+    },
+    finalTeamStates: {
+      day: dayRotationState,
+      night: nightRotationState,
     },
   };
 }

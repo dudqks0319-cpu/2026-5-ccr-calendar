@@ -59,7 +59,7 @@ test('기본 순번 생성은 팀별 같은 인덱스를 교차 배치한다', (
   ]);
 });
 
-test('전반/후반은 기존 CCR 방식처럼 하루 1칸만 이동한다', () => {
+test('전반/후반은 팀 순서 기준으로 하루 1팀씩 이동하고 팀별 다음 사람을 쓴다', () => {
   const state = stateWith({
     selectedYear: 2026,
     selectedMonthIndex: 5,
@@ -78,7 +78,7 @@ test('전반/후반은 기존 CCR 방식처럼 하루 1칸만 이동한다', () 
       ['호빈', '광수'],
       ['광수', '우용'],
       ['우용', '민성'],
-      ['민성', '호빈'],
+      ['민성', '광수'],
     ],
   );
 });
@@ -106,7 +106,7 @@ test('주간 순번과 야간 순번은 서로 독립적으로 이어진다', ()
       ['호빈', '광수'],
       ['광수', '우용'],
       ['우용', '민성'],
-      ['민성', '호빈'],
+      ['민성', '광수'],
     ],
   );
 
@@ -268,7 +268,7 @@ test('야간에는 자재담당자 제외가 적용되지 않는다', () => {
   assert.deepEqual([schedule.days[0]?.am, schedule.days[0]?.pm], ['호빈', '광수']);
 });
 
-test('야간 C조 제외 기본값은 선택 C조 멤버를 자동 배정에서 제외한다', () => {
+test('야간 C조 제외 기본값은 선택 C조 멤버를 해당 팀 다음 순번으로 넘긴다', () => {
   const state = stateWith({
     selectedYear: 2026,
     selectedMonthIndex: 4,
@@ -277,10 +277,10 @@ test('야간 C조 제외 기본값은 선택 C조 멤버를 자동 배정에서 
     monthCTeams: {},
   });
   const schedule = generateMonthSchedule(state, 2026, 4);
-  assert.deepEqual([schedule.days[0]?.am, schedule.days[0]?.pm], ['호빈', '우용']);
+  assert.deepEqual([schedule.days[0]?.am, schedule.days[0]?.pm], ['호빈', '영빈']);
 });
 
-test('야간 수동/프리셋 근무자가 C조 인원이면 자동 순번으로 대체한다', () => {
+test('야간 수동/프리셋 근무자가 C조 인원이면 같은 팀 다음 순번으로 대체한다', () => {
   const state = stateWith({
     selectedYear: 2026,
     selectedMonthIndex: 5,
@@ -291,8 +291,8 @@ test('야간 수동/프리셋 근무자가 C조 인원이면 자동 순번으로
     },
     overrides: {
       '2026-06-01': {
-        am: '호빈',
-        pm: '광수',
+        presetAm: '호빈',
+        presetPm: '광수',
       },
     },
   });
@@ -300,7 +300,7 @@ test('야간 수동/프리셋 근무자가 C조 인원이면 자동 순번으로
     (day) => day.dateKey === '2026-06-01',
   );
 
-  assert.deepEqual([target?.am, target?.pm], ['우용', '민성']);
+  assert.deepEqual([target?.am, target?.pm], ['민성', '영빈']);
 });
 
 test('내판실러 안착불량 14일 로테이션을 계산한다', () => {
@@ -361,7 +361,7 @@ test('주야 기준이 서로 충돌해도 적용한 단일 기준은 역산할 
   assert.equal(findMonthStartPointerForAnchors(state, 2026, 5, [dayAnchor]), 6);
 });
 
-test('첫 시작 전반/후반 기준은 단일 포인터가 아니어도 후반자부터 이어진다', () => {
+test('첫 시작 전반/후반 기준은 팀별 다음 사람으로 이어진다', () => {
   const state = stateWith({
     selectedYear: 2026,
     selectedMonthIndex: 5,
@@ -390,11 +390,11 @@ test('첫 시작 전반/후반 기준은 단일 포인터가 아니어도 후반
   };
 
   assert.deepEqual(getAssignment('2026-06-01'), ['우용', '선우']);
-  assert.deepEqual(getAssignment('2026-06-02'), ['선우', '찬우']);
-  assert.deepEqual(getAssignment('2026-06-03'), ['찬우', '이진']);
+  assert.deepEqual(getAssignment('2026-06-02'), ['선우', '서용']);
+  assert.deepEqual(getAssignment('2026-06-03'), ['서용', '재령']);
 });
 
-test('주간 첫 시작 기준도 다음 근무일 전반은 직전 후반자부터 이어진다', () => {
+test('주간 첫 시작 기준도 팀별 다음 사람으로 이어진다', () => {
   const state = stateWith({
     selectedYear: 2026,
     selectedMonthIndex: 5,
@@ -427,7 +427,7 @@ test('주간 첫 시작 기준도 다음 근무일 전반은 직전 후반자부
   assert.deepEqual(getAssignment('2026-06-10'), ['민혁', '선우']);
 });
 
-test('첫 시작 이후 야간 C조는 후반자부터 이어가되 C조 인원은 건너뛴다', () => {
+test('첫 시작 이후 야간 C조는 팀별 다음 사람으로 이어가되 C조 인원은 건너뛴다', () => {
   const cTeamMembers = ['선우', '서용', '재령'];
   const state = stateWith({
     selectedYear: 2026,
@@ -472,15 +472,15 @@ test('첫 시작 이후 야간 C조는 후반자부터 이어가되 C조 인원�
   };
 
   assert.deepEqual(getAssignment('2026-06-01'), ['우용', '선우']);
-  assert.deepEqual(getAssignment('2026-06-02'), ['찬우', '이진']);
-  assert.deepEqual(getAssignment('2026-06-03'), ['이진', '윤수']);
+  assert.deepEqual(getAssignment('2026-06-02'), ['윤수', '찬우']);
+  assert.deepEqual(getAssignment('2026-06-03'), ['찬우', '민혁']);
   for (const day of schedule.days.filter((item) => item.isNight && !item.isOff && item.dateKey !== '2026-06-01')) {
     assert.equal(cTeamMembers.includes(day.am), false);
     assert.equal(cTeamMembers.includes(day.pm), false);
   }
 });
 
-test('사진 프리셋이 있어도 시작 기준 이후에는 후반자부터 이어진다', () => {
+test('사진 프리셋이 있어도 시작 기준 이후에는 팀별 다음 사람으로 이어진다', () => {
   const state = mergeState({
     version: 2,
     selectedYear: 2026,
@@ -514,7 +514,7 @@ test('사진 프리셋이 있어도 시작 기준 이후에는 후반자부터 �
   assert.deepEqual(getAssignment('2026-06-09'), ['서용', '민혁']);
 });
 
-test('날짜별 수동 전반/후반 변경도 다음 근무일은 직전 후반자부터 이어진다', () => {
+test('날짜별 수동 전반/후반 변경도 다음 근무일은 팀별 다음 사람으로 이어진다', () => {
   const state = stateWith({
     selectedYear: 2026,
     selectedMonthIndex: 5,
@@ -540,9 +540,9 @@ test('날짜별 수동 전반/후반 변경도 다음 근무일은 직전 후반
   };
 
   assert.deepEqual(getAssignment('2026-06-08'), ['동인', '서용']);
-  assert.deepEqual(getAssignment('2026-06-09'), ['서용', '민혁']);
+  assert.deepEqual(getAssignment('2026-06-09'), ['서용', '우용']);
   assert.deepEqual(getAssignment('2026-06-22'), ['영빈', '성운']);
-  assert.deepEqual(getAssignment('2026-06-23'), ['성운', '승현']);
+  assert.deepEqual(getAssignment('2026-06-23'), ['성운', '호빈']);
 });
 
 test('2026년 6월 프리셋은 5월 30일 후반 동인 다음 순번부터 이어지고 토요일 특근이 없다', () => {
@@ -561,11 +561,11 @@ test('2026년 6월 프리셋은 5월 30일 후반 동인 다음 순번부터 이
     '2026-06-08': ['이진', '윤수'],
     '2026-06-12': ['승현', '호빈'],
     '2026-06-15': ['이진', '윤수'],
-    '2026-06-19': ['승현', '호빈'],
+    '2026-06-19': ['호빈', '광수'],
     '2026-06-22': ['호빈', '광수'],
     '2026-06-26': ['영빈', '재령'],
-    '2026-06-29': ['호빈', '광수'],
-    '2026-06-30': ['광수', '우용'],
+    '2026-06-29': ['광수', '승현'],
+    '2026-06-30': ['승현', '동인'],
   };
 
   for (const [dateKey, assignment] of Object.entries(expectedAssignments)) {
@@ -583,7 +583,7 @@ test('2026년 6월 프리셋은 5월 30일 후반 동인 다음 순번부터 이
   assert.equal(schedule.days.find((day) => day.dateKey === '2026-06-06')?.comment, '현충일');
 });
 
-test('6월은 같은 주야 조의 다음 블록을 직전 후반자부터 이어가고 야간 C조를 제외한다', () => {
+test('6월은 같은 주야 조의 다음 블록을 팀별 다음 사람으로 이어가고 야간 C조를 제외한다', () => {
   const state = mergeState({
     version: 2,
     selectedYear: 2026,
@@ -606,7 +606,7 @@ test('6월은 같은 주야 조의 다음 블록을 직전 후반자부터 이�
     return [day?.am, day?.pm];
   };
 
-  assert.deepEqual(getAssignment('2026-06-05'), ['선우', '이진']);
+  assert.deepEqual(getAssignment('2026-06-05'), ['성광', '이진']);
   assert.deepEqual(getAssignment('2026-06-15'), ['이진', '윤수']);
   assert.deepEqual(getAssignment('2026-06-12'), ['승현', '호빈']);
   assert.deepEqual(getAssignment('2026-06-22'), ['호빈', '광수']);
@@ -676,7 +676,7 @@ test('새 UI에서 수동으로 고른 월별 C조는 자동 정리하지 않고
   assert.equal(getMonthCTeamKey(state, 2026, 6), 'A');
 });
 
-test('7월 첫 야간은 6월 마지막 야간 후반자부터 달을 넘어 이어진다', () => {
+test('7월 첫 야간은 6월 마지막 야간의 팀별 다음 순번으로 달을 넘어 이어진다', () => {
   const state = mergeState({
     version: 2,
     selectedYear: 2026,
@@ -695,7 +695,7 @@ test('7월 첫 야간은 6월 마지막 야간 후반자부터 달을 넘어 이
   const july1 = july.days.find((day) => day.dateKey === '2026-07-01');
 
   assert.deepEqual([june30?.am, june30?.pm], ['민성', '영빈']);
-  assert.deepEqual([july1?.am, july1?.pm], ['영빈', '재령']);
+  assert.deepEqual([july1?.am, july1?.pm], ['영빈', '우용']);
   assert.equal(getMonthCTeamKey(state, 2026, 6), 'B');
 });
 
