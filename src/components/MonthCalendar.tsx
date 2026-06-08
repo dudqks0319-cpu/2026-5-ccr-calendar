@@ -36,7 +36,7 @@ export function MonthCalendar({
   return (
     <section
       id="print-area"
-      className={`print-${weekRowCount}weeks mx-auto w-full min-w-0 max-w-[1480px] bg-white px-3 py-4 text-slate-950 shadow-sm sm:px-5 sm:py-6 md:min-w-[1180px] md:px-8 md:py-7`}
+      className={`print-${weekRowCount}weeks mx-auto w-full min-w-[820px] max-w-[1480px] bg-white px-3 py-4 text-slate-950 shadow-sm sm:min-w-[980px] sm:px-5 sm:py-6 md:min-w-[1180px] md:px-8 md:py-7`}
     >
       <div className="mb-4 border-b-[3px] border-[#0b376b] pb-3 text-center sm:mb-7">
         <h2 className="text-2xl font-black tracking-normal text-[#0b376b] sm:text-3xl">

@@ -50,7 +50,7 @@ export function DayCell({ day, searchTerm, onClick }: DayCellProps) {
       }`}
     >
       <div className="flex min-h-6 items-start justify-between gap-1 sm:min-h-7">
-        <div className={`min-w-0 break-words text-base font-black leading-tight sm:text-xl ${isSunday ? 'text-[#c82032]' : day.dayOfWeek === 6 ? 'text-[#176fc0]' : 'text-slate-950'}`}>
+        <div className={`min-w-0 text-base font-black leading-tight sm:text-xl ${isSunday ? 'text-[#c82032]' : day.dayOfWeek === 6 ? 'text-[#176fc0]' : 'text-slate-950'}`}>
           {day.day}
           {topLabel ? (
             <span className={`ml-1 align-middle text-[10px] font-black leading-tight sm:ml-2 sm:text-xs ${
@@ -80,13 +80,13 @@ export function DayCell({ day, searchTerm, onClick }: DayCellProps) {
       ) : null}
 
       {!isSaturdayOff && !day.holidayName && day.cTeamText ? (
-        <div className="mt-1 break-words text-[10px] font-black leading-tight tracking-normal text-purple-900 sm:text-sm">
+        <div className="calendar-line mt-1 text-[10px] font-black leading-tight tracking-normal text-purple-900 sm:text-sm">
           C조 {displayCTeamText}
         </div>
       ) : null}
 
       {!day.isOff && day.am && day.pm ? (
-        <div className="mt-1 rounded bg-slate-400/20 px-1 py-0.5 text-[10px] font-black leading-tight text-slate-950 sm:mt-2 sm:rounded-md sm:px-2 sm:py-1 sm:text-base">
+        <div className="calendar-line mt-1 rounded bg-slate-400/20 px-1 py-0.5 text-[10px] font-black leading-tight text-slate-950 sm:mt-2 sm:rounded-md sm:px-2 sm:py-1 sm:text-base">
           CCR {day.am} {day.pm}
         </div>
       ) : null}
