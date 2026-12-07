@@ -40,10 +40,10 @@ function createMemoryRepository(): SaveRepository & {
     async findSave(saveKey) {
       return rows.get(saveKey) || null;
     },
-    async updateSave({ saveKey, state }) {
+    async updateSave({ saveKey, state, expectedRevision }) {
       const updatedAt = new Date('2026-05-29T01:00:00.000Z');
       const previous = rows.get(saveKey);
-      if (!previous) throw new Error('missing row');
+      if (!previous || previous.revision !== expectedRevision) return null;
       rows.set(saveKey, {
         ...previous,
         state_json: state,
@@ -156,6 +156,22 @@ test('없는 saveKey는 404를 반환한다', async () => {
   );
 });
 
+test('같은 revision을 동시에 저장하면 한 요청만 성공한다', async () => {
+  const repository = createMemoryRepository();
+  const created = await createSave(repository, { state: sampleState() });
+  const results = await Promise.allSettled([
+    updateSave(repository, created.saveKey, { state: sampleState({ memo: 'first' }), lastKnownRevision: 1 }),
+    updateSave(repository, created.saveKey, { state: sampleState({ memo: 'second' }), lastKnownRevision: 1 }),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  const rejected = results.find(result => result.status === 'rejected');
+  assert.ok(rejected?.status === 'rejected');
+  assert.ok(rejected.reason instanceof ApiError && rejected.reason.statusCode === 409);
+  const loaded = await readSave(repository, created.saveKey, '');
+  assert.equal(loaded.revision, 2);
+  assert.equal(loaded.state.memo, 'first');
+});
+
 test('state 크기 제한을 초과하면 413을 반환한다', () => {
   assert.throws(
     () => validateState(sampleState({ memo: 'x'.repeat(100) }), 50),
@@ -214,3 +230,4 @@ test('동시 수정 기준 revision이 다르면 409를 반환한다', async () 
     (error) => error instanceof ApiError && error.statusCode === 409,
   );
 });
+

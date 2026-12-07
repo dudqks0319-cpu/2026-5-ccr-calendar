@@ -1,6 +1,6 @@
 import type { CCRCalendarState } from '../types/ccr.js';
 import { toDateKey } from '../utils/date.js';
-import { mergeState } from './storage.js';
+import { parseBackupText } from './storage.js';
 
 type FilePickerAcceptType = {
   description?: string;
@@ -20,6 +20,7 @@ type FilePermissionMode = {
 type WritableFileStream = {
   write: (data: string) => Promise<void>;
   close: () => Promise<void>;
+  abort?: () => Promise<void>;
 };
 
 export type CCRFileHandle = {
@@ -66,24 +67,27 @@ async function ensureWritePermission(handle: CCRFileHandle) {
   return (await handle.requestPermission(permissionMode)) === 'granted';
 }
 
-export async function writeStateToFileHandle(handle: CCRFileHandle, state: CCRCalendarState) {
-  const hasPermission = await ensureWritePermission(handle);
-  if (!hasPermission) {
-    throw new Error('로컬 저장 파일 쓰기 권한이 거부되었습니다.');
-  }
+// Automatic and manual saves share a queue, including when a file is reopened.
+let fileWriteQueue: Promise<void> = Promise.resolve();
 
-  const writable = await handle.createWritable();
-  await writable.write(
-    JSON.stringify(
-      {
-        ...state,
-        updatedAt: new Date().toISOString(),
-      },
-      null,
-      2,
-    ),
-  );
-  await writable.close();
+export function writeStateToFileHandle(handle: CCRFileHandle, state: CCRCalendarState) {
+  const snapshot = JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2);
+  const operation = fileWriteQueue.then(async () => {
+    if (!(await ensureWritePermission(handle))) {
+      throw new Error('로컬 저장 파일 쓰기 권한이 거부되었습니다.');
+    }
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(snapshot);
+      await writable.close();
+    } catch (error) {
+      await writable.abort?.().catch(() => undefined);
+      throw error;
+    }
+  });
+  // A failed save must not prevent the next edit from being saved.
+  fileWriteQueue = operation.catch(() => undefined);
+  return operation;
 }
 
 export async function createLocalSaveFile(state: CCRCalendarState) {
@@ -115,14 +119,12 @@ export async function openLocalSaveFile() {
     throw new Error('선택된 저장 파일이 없습니다.');
   }
 
+  await fileWriteQueue;
   const file = await handle.getFile();
-  const parsed = JSON.parse(await file.text()) as Partial<CCRCalendarState>;
-  if (parsed.version !== 2) {
-    throw new Error('지원하지 않는 저장 파일입니다. version 2 파일만 불러올 수 있습니다.');
-  }
 
   return {
     handle,
-    state: mergeState(parsed),
+    state: parseBackupText(await file.text()),
   };
 }
+

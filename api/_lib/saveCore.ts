@@ -26,7 +26,8 @@ export type SaveRepository = {
   updateSave: (input: {
     saveKey: string;
     state: SaveState;
-  }) => Promise<{ updatedAt: string; revision: number }>;
+    expectedRevision: number;
+  }) => Promise<{ updatedAt: string; revision: number } | null>;
   getPinFailure: (input: { saveKey: string; clientKey: string }) => Promise<PinFailureRow | null>;
   recordPinFailure: (input: {
     saveKey: string;
@@ -254,7 +255,10 @@ export async function updateSave(
   if (row.revision !== lastKnownRevision) {
     throw new ApiError(409, '서버에 더 최신 근무표가 있습니다. 먼저 서버에서 다시 불러온 뒤 저장해주세요.');
   }
-  const result = await repository.updateSave({ saveKey, state });
+  const result = await repository.updateSave({ saveKey, state, expectedRevision: lastKnownRevision });
+  if (!result) {
+    throw new ApiError(409, '서버에 더 최신 근무표가 있습니다. 먼저 서버에서 다시 불러온 뒤 저장해주세요.');
+  }
   return {
     saveKey,
     updatedAt: result.updatedAt,
@@ -275,3 +279,4 @@ function validateLastKnownRevision(value: unknown) {
   }
   return value;
 }
+

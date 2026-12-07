@@ -8,7 +8,7 @@ import {
   loadServerSave,
   updateServerSave,
 } from '../logic/serverSaveClient.js';
-import { clearStoredState, exportBackup, parseBackupFile } from '../logic/storage.js';
+import { clearStoredState, exportBackup, exportStateBeforeRestore, parseBackupFile, preserveStateBeforeRestore } from '../logic/storage.js';
 import { Button, Input, Modal } from './ui.js';
 
 type BackupPanelProps = {
@@ -49,6 +49,11 @@ export function BackupPanel({
     if (!file) return;
     try {
       const nextState = await parseBackupFile(file);
+      if (!window.confirm('검증한 JSON 백업으로 현재 근무표를 교체할까요? 현재 상태는 브라우저에 복원 전 백업으로 보관됩니다. 연결된 로컬 저장 파일도 복원 내용으로 갱신됩니다.')) {
+        event.target.value = '';
+        return;
+      }
+      preserveStateBeforeRestore(state);
       onChange(nextState);
       event.target.value = '';
     } catch (error) {
@@ -132,6 +137,7 @@ export function BackupPanel({
       }
       setServerStatus('서버에서 근무표 불러오는 중');
       const result = await loadServerSave(activeSaveKey, serverPin);
+      preserveStateBeforeRestore(state);
       setServerSaveKey(result.saveKey);
       onChange(stateWithServerSave(result.saveKey, result.updatedAt, result.revision, result.state));
       setServerStatus('서버 근무표를 불러왔고 브라우저 로컬에도 저장됩니다.');
@@ -341,6 +347,13 @@ export function BackupPanel({
           </Button>
         </div>
 
+        <Button type="button" variant="secondary" onClick={() => {
+          try { exportStateBeforeRestore(); }
+          catch (error) { alert(error instanceof Error ? error.message : '복원 전 백업을 내보내지 못했습니다.'); }
+        }}>
+          마지막 복원 직전 근무표 내보내기
+        </Button>
+
         <div className="rounded-lg border border-slate-200 p-4">
           <h3 className="mb-2 text-sm font-black text-slate-950">저장 상태</h3>
           <dl className="grid gap-2 text-sm text-slate-700">
@@ -364,3 +377,4 @@ export function BackupPanel({
     </Modal>
   );
 }
+
