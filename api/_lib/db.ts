@@ -91,7 +91,7 @@ export function createPostgresSaveRepository(): SaveRepository {
       return result.rows[0] || null;
     },
 
-    async updateSave({ saveKey, state }) {
+    async updateSave({ saveKey, state, expectedRevision }) {
       await ensureSchema();
       const result = await getPool().query<{ updated_at: Date; revision: number }>(
         `
@@ -99,11 +99,12 @@ export function createPostgresSaveRepository(): SaveRepository {
           SET state_json = $2::jsonb,
               revision = revision + 1,
               updated_at = now()
-          WHERE save_key = $1
+          WHERE save_key = $1 AND revision = $3
           RETURNING updated_at, revision
         `,
-        [saveKey, JSON.stringify(state)],
+        [saveKey, JSON.stringify(state), expectedRevision],
       );
+      if (result.rows.length === 0) return null;
       return {
         updatedAt: result.rows[0].updated_at.toISOString(),
         revision: result.rows[0].revision,
@@ -169,3 +170,4 @@ export function createPostgresSaveRepository(): SaveRepository {
     },
   };
 }
+

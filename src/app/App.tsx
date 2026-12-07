@@ -17,7 +17,7 @@ import {
   type CCRFileHandle,
 } from '../logic/filePersistence.js';
 import { generateMonthSchedule } from '../logic/generateMonthSchedule.js';
-import { saveState, loadState } from '../logic/storage.js';
+import { saveState, loadState, preserveStateBeforeRestore } from '../logic/storage.js';
 import { calculateWorkerStats } from '../logic/stats.js';
 import type { CalendarDay, CCRCalendarState } from '../types/ccr.js';
 
@@ -101,6 +101,11 @@ export default function App() {
     try {
       setFileSaveStatus('로컬 저장 파일 여는 중');
       const { handle, state: nextState } = await openLocalSaveFile();
+      if (!window.confirm('선택한 파일의 근무표를 불러올까요? 현재 상태는 브라우저에 복원 전 백업으로 보관됩니다.')) {
+        setFileSaveStatus('로컬 저장 파일 불러오기 취소');
+        return;
+      }
+      preserveStateBeforeRestore(state);
       setFileSaveHandle(handle);
       applyState(nextState);
       setFileSaveStatus(`파일 저장 연결됨 · ${handle.name}`);
@@ -260,3 +265,4 @@ export default function App() {
     </div>
   );
 }
+

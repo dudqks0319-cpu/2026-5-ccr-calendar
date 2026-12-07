@@ -1,6 +1,7 @@
 import type { CalendarDay, CCRCalendarState } from '../types/ccr.js';
 import { buildBaseRotation } from '../logic/buildBaseRotation.js';
 import { isDateOff } from '../logic/generateMonthSchedule.js';
+import { resetDateToDefaults } from '../logic/storage.js';
 import { Button, Field, Input, Modal, Textarea } from './ui.js';
 
 type DayEditModalProps = {
@@ -229,25 +230,9 @@ export function DayEditModal({ day, state, onChange, onClose }: DayEditModalProp
           <Button
             type="button"
             variant="danger"
-            onClick={() => {
-              const nextOverrides = { ...state.overrides };
-              delete nextOverrides[day.dateKey];
-              const nextOffDays = { ...state.offDays };
-              delete nextOffDays[day.dateKey];
-              const nextComments = { ...state.comments };
-              delete nextComments[day.dateKey];
-              const nextSaturday = { ...state.saturdayOvertime };
-              delete nextSaturday[day.dateKey];
-              onChange({
-                ...state,
-                overrides: nextOverrides,
-                offDays: nextOffDays,
-                comments: nextComments,
-                saturdayOvertime: nextSaturday,
-              });
-            }}
+            onClick={() => onChange(resetDateToDefaults(state, day.dateKey))}
           >
-            이 날짜 초기화
+            이 날짜 기본값 복원
           </Button>
           <Button type="button" onClick={onClose}>
             완료
@@ -257,3 +242,4 @@ export function DayEditModal({ day, state, onChange, onClose }: DayEditModalProp
     </Modal>
   );
 }
+

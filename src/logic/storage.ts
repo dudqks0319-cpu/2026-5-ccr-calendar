@@ -4,6 +4,9 @@ import { applyJune2026PhotoPreset } from '../constants/june2026Preset.js';
 import { applyMay2026PhotoPreset } from '../constants/may2026Preset.js';
 import type { CCRCalendarState, CTeamKey, DayOverride } from '../types/ccr.js';
 import { downloadTextFile, toDateKey } from '../utils/date.js';
+import { validateBackupState } from './backupValidation.js';
+
+const BEFORE_RESTORE_KEY = `${STORAGE_KEY}_before_restore`;
 
 function cTeamDepartmentsFromMembers(members: string[]) {
   return {
@@ -16,6 +19,21 @@ function cTeamDepartmentsFromMembers(members: string[]) {
 function cloneDefaultState(): CCRCalendarState {
   const state = JSON.parse(JSON.stringify(DEFAULT_STATE)) as CCRCalendarState;
   return applyJune2026PhotoPreset(applyMay2026PhotoPreset(applyApril2026PhotoPreset(state)));
+}
+
+/** Reset means restore this date's shipped defaults immediately, just as reload does. */
+export function resetDateToDefaults(state: CCRCalendarState, dateKey: string): CCRCalendarState {
+  const defaults = cloneDefaultState();
+  const next = { ...state };
+  for (const key of ['overrides', 'offDays', 'comments', 'saturdayOvertime'] as const) {
+    const record = { ...state[key] };
+    delete record[dateKey];
+    if (Object.prototype.hasOwnProperty.call(defaults[key], dateKey)) {
+      Object.assign(record, { [dateKey]: structuredClone(defaults[key][dateKey]) });
+    }
+    Object.assign(next, { [key]: record });
+  }
+  return next;
 }
 
 function sameNames(left: string[] = [], right: string[] = []) {
@@ -278,10 +296,25 @@ export function exportBackup(state: CCRCalendarState) {
 }
 
 export async function parseBackupFile(file: File) {
-  const text = await file.text();
-  const parsed = JSON.parse(text) as Partial<CCRCalendarState>;
-  if (parsed.version !== 2) {
-    throw new Error('지원하지 않는 백업 파일입니다. version 2 파일만 불러올 수 있습니다.');
-  }
-  return mergeState(parsed);
+  return parseBackupText(await file.text());
 }
+
+export function parseBackupText(text: string): CCRCalendarState {
+  return mergeState(validateBackupState(JSON.parse(text)));
+}
+
+export function preserveStateBeforeRestore(state: CCRCalendarState) {
+  // Fail before replacing the current state if its recovery copy cannot be kept.
+  try {
+    localStorage.setItem(BEFORE_RESTORE_KEY, JSON.stringify(state));
+  } catch {
+    throw new Error('복원 전 백업을 보관하지 못했습니다. 현재 근무표를 JSON으로 내보낸 뒤 저장 공간을 확보해 주세요.');
+  }
+}
+
+export function exportStateBeforeRestore() {
+  const raw = localStorage.getItem(BEFORE_RESTORE_KEY);
+  if (!raw) throw new Error('보관된 복원 전 백업이 없습니다.');
+  downloadTextFile('CCR캘린더_복원전_백업.json', raw);
+}
+

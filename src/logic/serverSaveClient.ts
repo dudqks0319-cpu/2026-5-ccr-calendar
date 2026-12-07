@@ -1,5 +1,6 @@
 import type { CCRCalendarState } from '../types/ccr.js';
 import { mergeState } from './storage.js';
+import { validateBackupState } from './backupValidation.js';
 
 type ServerSaveCreateResponse = {
   saveKey: string;
@@ -55,7 +56,7 @@ export async function loadServerSave(saveKey: string, pin: string) {
   const result = await parseServerResponse<ServerSaveLoadResponse>(response);
   return {
     ...result,
-    state: mergeState(result.state),
+    state: mergeState(validateBackupState(result.state)),
   };
 }
 
@@ -89,3 +90,4 @@ export function buildShareUrl(saveKey: string) {
   url.hash = new URLSearchParams({ save_key: saveKey }).toString();
   return url.toString();
 }
+
